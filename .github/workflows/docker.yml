@@ -1,0 +1,54 @@
+name: Build and Push telegram-bot-api
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Compute image tags
+        id: meta
+        run: |
+          echo "repo=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          VER=$(grep -oP 'version_\s*=\s*"\K[^"]+' telegram-bot-api/telegram-bot-api.cpp)
+          SHORT_SHA=${GITHUB_SHA::7}
+          echo "ver=${VER}" >> "$GITHUB_OUTPUT"
+          echo "ver_tag=${VER}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.repo }}:latest
+            ghcr.io/${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.ver }}
+            ghcr.io/${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.ver_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=min

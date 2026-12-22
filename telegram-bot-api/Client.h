@@ -312,6 +312,7 @@ class Client final : public WebhookActor::Callback {
   class TdOnRepostStoryCallback;
   class TdOnGetStoryCallback;
   class TdOnOkQueryCallback;
+  class TdOnPreUploadFileCallback;
   class TdOnGetReplyMessageCallback;
   class TdOnGetEditedMessageCallback;
   class TdOnGetCallbackQueryMessageCallback;
@@ -1056,6 +1057,8 @@ class Client final : public WebhookActor::Callback {
   td::Status process_set_webhook_query(PromisedQueryPtr &query);
   td::Status process_get_webhook_info_query(PromisedQueryPtr &query);
   td::Status process_get_file_query(PromisedQueryPtr &query);
+  td::Status process_pre_upload_file_query(PromisedQueryPtr &query);
+  td::Status process_cancel_pre_upload_file_query(PromisedQueryPtr &query);
 
   void webhook_verified(td::string cached_ip_address) final;
   void webhook_success() final;

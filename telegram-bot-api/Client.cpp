@@ -416,6 +416,8 @@ bool Client::init_methods() {
   methods_.emplace("deletewebhook", &Client::process_set_webhook_query);
   methods_.emplace("getwebhookinfo", &Client::process_get_webhook_info_query);
   methods_.emplace("getfile", &Client::process_get_file_query);
+  methods_.emplace("preuploadfile", &Client::process_pre_upload_file_query);
+  methods_.emplace("cancelpreuploadfile", &Client::process_cancel_pre_upload_file_query);
   return true;
 }
 
@@ -7637,6 +7639,26 @@ class Client::TdOnOkQueryCallback final : public TdQueryCallback {
 
     CHECK(result->get_id() == td_api::ok::ID);
     answer_query(td::JsonTrue(), std::move(query_));
+  }
+
+ private:
+  PromisedQueryPtr query_;
+};
+
+class Client::TdOnPreUploadFileCallback final : public TdQueryCallback {
+ public:
+  explicit TdOnPreUploadFileCallback(PromisedQueryPtr query) : query_(std::move(query)) {
+    CHECK(query_ != nullptr);
+  }
+
+  void on_result(object_ptr<td_api::Object> result) final {
+    if (result->get_id() == td_api::error::ID) {
+      return fail_query_with_error(std::move(query_), move_object_as<td_api::error>(result));
+    }
+
+    CHECK(result->get_id() == td_api::file::ID);
+    auto file = move_object_as<td_api::file>(result);
+    answer_query(td::VirtuallyJsonableInt(file->id_), std::move(query_));
   }
 
  private:
@@ -17812,6 +17834,46 @@ td::Status Client::process_get_file_query(PromisedQueryPtr &query) {
   check_remote_file_id(file_id, std::move(query), [this](object_ptr<td_api::file> file, PromisedQueryPtr query) {
     do_get_file(std::move(file), std::move(query));
   });
+  return td::Status::OK();
+}
+
+td::Status Client::process_pre_upload_file_query(PromisedQueryPtr &query) {
+  if (!parameters_->local_mode_) {
+    return td::Status::Error(400, "Bad Request: method is available only in local mode");
+  }
+  auto input_file = get_input_file(query.get(), "file", true);
+  if (input_file == nullptr || input_file->get_id() != td_api::inputFileLocal::ID) {
+    return td::Status::Error(400, "Bad Request: file must be a local file:// URI");
+  }
+
+  auto type_arg = query->arg("type");
+  object_ptr<td_api::FileType> file_type;
+  if (type_arg.empty() || type_arg == "audio") {
+    file_type = make_object<td_api::fileTypeAudio>();
+  } else if (type_arg == "video") {
+    file_type = make_object<td_api::fileTypeVideo>();
+  } else if (type_arg == "photo") {
+    file_type = make_object<td_api::fileTypePhoto>();
+  } else if (type_arg == "document") {
+    file_type = make_object<td_api::fileTypeDocument>();
+  } else if (type_arg == "thumbnail") {
+    file_type = make_object<td_api::fileTypeThumbnail>();
+  } else {
+    return td::Status::Error(400, "Bad Request: unsupported file type");
+  }
+
+  send_request(make_object<td_api::preliminaryUploadFile>(std::move(input_file), std::move(file_type), 32),
+               td::make_unique<TdOnPreUploadFileCallback>(std::move(query)));
+  return td::Status::OK();
+}
+
+td::Status Client::process_cancel_pre_upload_file_query(PromisedQueryPtr &query) {
+  int32 file_id = get_integer_arg(query.get(), "file_id", 0);
+  if (file_id <= 0) {
+    return td::Status::Error(400, "Bad Request: invalid file_id");
+  }
+  send_request(make_object<td_api::cancelPreliminaryUploadFile>(file_id),
+               td::make_unique<TdOnOkQueryCallback>(std::move(query)));
   return td::Status::OK();
 }
 
